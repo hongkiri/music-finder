@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>음악 찾기</title>
+    <style>
+        :root {
+            --primary-color: #4A90E2;
+            --background-start: #3A7BD5;
+            --background-end: #3A_BD_A5; /* This is an invalid color, let's fix it */
+            --background-end-corrected: #3ABD A5;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(180deg, var(--primary-color) 0%, #2e6cb5 100%);
+            color: white;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            text-align: center;
+            overflow: hidden;
+        }
+
+        .container {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            width: 100%;
+            height: 100%;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        .listening-visualizer {
+            width: 150px;
+            height: 150px;
+            border-radius: 50%;
+            background-color: rgba(255, 255, 255, 0.1);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            position: relative;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            transition: transform 0.2s;
+        }
+        
+        .listening-visualizer:active {
+            transform: scale(0.95);
+        }
+
+        .listening-visualizer.listening::before {
+            content: '';
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            background-color: transparent;
+            border: 2px solid rgba(255, 255, 255, 0.5);
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(1); opacity: 0.5; }
+            70% { transform: scale(1.8); opacity: 0; }
+            100% { transform: scale(1.8); opacity: 0; }
+        }
+
+        .mic-icon {
+            width: 50px;
+            height: 50px;
+            fill: white;
+        }
+
+        #status {
+            margin-top: 30px;
+            font-size: 1.2em;
+            font-weight: 500;
+            height: 30px;
+            color: rgba(255, 255, 255, 0.9);
+        }
+
+        #result {
+            margin-top: 20px;
+            background-color: rgba(0, 0, 0, 0.2);
+            border-radius: 15px;
+            padding: 20px;
+            display: none;
+            width: 90%;
+            max-width: 350px;
+            animation: fadeIn 0.5s;
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        #result h2 {
+            margin: 0 0 5px 0;
+            font-size: 1.5em;
+        }
+        #result p {
+            margin: 0;
+            color: rgba(255, 255, 255, 0.8);
+            font-size: 1.1em;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        
+        <div id="visualizer" class="listening-visualizer">
+            <svg class="mic-icon" viewBox="0 0 24 24"><path d="M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.49 6-3.31 6-6.72h-1.7z"></path></svg>
+        </div>
+
+        <div id="status">음악을 들려주세요</div>
+
+        <div id="result">
+            <h2 id="songTitle"></h2>
+            <p id="songArtist"></p>
+        </div>
+    </div>
+
+    <script>
+        const visualizer = document.getElementById('visualizer');
+        const statusDiv = document.getElementById('status');
+        const resultDiv = document.getElementById('result');
+        const songTitle = document.getElementById('songTitle');
+        const songArtist = document.getElementById('songArtist');
+
+        let recorder;
+        let audioChunks = [];
+
+        visualizer.addEventListener('click', async () => {
+            if (visualizer.classList.contains('listening')) return;
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                recorder = new MediaRecorder(stream);
+                
+                recorder.start();
+                audioChunks = [];
+                statusDiv.textContent = '음악을 듣고 있어요';
+                visualizer.classList.add('listening');
+                resultDiv.style.display = 'none';
+
+                recorder.ondataavailable = event => {
+                    audioChunks.push(event.data);
+                };
+
+                setTimeout(() => {
+                    if (recorder.state === "recording") {
+                        recorder.stop();
+                    }
+                }, 10000);
+
+                recorder.onstop = async () => {
+                    statusDiv.textContent = '노래를 분석 중입니다...';
+                    visualizer.classList.remove('listening');
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                    
+                    if (audioBlob.size === 0) {
+                        statusDiv.textContent = '녹음된 소리가 없습니다. 다시 시도해주세요.';
+                        return;
+                    }
+                    
+                    const formData = new FormData();
+                    formData.append('sample', audioBlob);
+
+                    try {
+                        const response = await fetch('/identify', {
+                            method: 'POST',
+                            body: formData,
+                        });
+                        const result = await response.json();
+
+                        if (result.status.msg === 'Success' && result.metadata.music.length > 0) {
+                            const musicInfo = result.metadata.music[0];
+                            statusDiv.textContent = '노래를 찾았어요!';
+                            songTitle.textContent = musicInfo.title;
+                            songArtist.textContent = musicInfo.artists.map(artist => artist.name).join(', ');
+                            resultDiv.style.display = 'block';
+                        } else {
+                            statusDiv.textContent = '일치하는 노래를 찾지 못했어요.';
+                        }
+                    } catch (error) {
+                        statusDiv.textContent = '분석 서버에 연결할 수 없습니다.';
+                    }
+                };
+            } catch (err) {
+                statusDiv.textContent = '마이크 사용 권한이 필요합니다.';
+                console.error("마이크 접근 오류:", err);
+            }
+        });
+    </script>
+</body>
+</html>
